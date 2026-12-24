@@ -46,12 +46,6 @@ targets:
     platform: iOS
     sources:
       - path: App
-        excludes:
-          - AppIcon.icon
-      # The layered (Icon Composer) app icon: one file to Xcode, not a folder of sources.
-      - path: App/AppIcon.icon
-        type: file
-        buildPhase: resources
     dependencies:
       - package: Core
       - package: ImmichCloud
@@ -65,7 +59,7 @@ targets:
         MARKETING_VERSION: "0.8.8"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: NO
-        # App/AppIcon.icon.
+        # Immich's icon, in App/Assets.xcassets.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The HTTP-exception script below edits the built Info.plist.
         ENABLE_USER_SCRIPT_SANDBOXING: NO
@@ -77,6 +71,11 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
+        # So the app can be opened by link (com.ethwood.photos:/), as the AWS Portal's app store does.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.ethwood.photos
+            CFBundleURLSchemes:
+              - com.ethwood.photos
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           # Needed for the external display's own scene (the TV shows the current photo).
