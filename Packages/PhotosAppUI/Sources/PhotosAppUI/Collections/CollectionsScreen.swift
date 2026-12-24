@@ -17,6 +17,9 @@ enum CollectionRoute: Hashable {
     /// Everyone recognised (face recognition), and one person's photos.
     case people
     case person(CloudPerson)
+    /// A server folder's subfolders, and the photos directly in a folder.
+    case folder(path: String)
+    case folderPhotos(path: String)
 }
 
 /// Collections: a large title with the ··· layout menu
@@ -279,7 +282,7 @@ struct CollectionsScreen: View {
         switch smart {
         case .recentlySaved:
             return items.max { ($0.uploadedAt ?? $0.date) < ($1.uploadedAt ?? $1.date) }
-        case .map, .hidden, .recentlyDeleted, .archive:
+        case .map, .hidden, .recentlyDeleted, .archive, .folders:
             return nil
         default:
             return items.last { smart.matches($0, myUserID: myUserID) }
@@ -393,7 +396,7 @@ private struct EmptyCollectionCard: View {
 }
 
 /// A square card with a cover photo and its name at the bottom left.
-private struct CoverCard<Cover: View>: View {
+struct CoverCard<Cover: View>: View {
     let title: String
     let size: CGFloat
     var badge: String?
@@ -408,7 +411,7 @@ private struct CoverCard<Cover: View>: View {
             }
             .overlay(alignment: .bottomLeading) {
                 Text(title)
-                    .font(.system(size: size < 100 ? 13 : 16, weight: .semibold))
+                    .font(.system(size: size < 100 ? 13 : size < 140 ? 14 : 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -450,7 +453,7 @@ private struct SmartCard: View {
     }
 }
 
-private struct AlbumCard: View {
+struct AlbumCard: View {
     let album: CloudAlbum
     let pipeline: RemoteImagePipeline
     let size: CGFloat

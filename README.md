@@ -6,11 +6,11 @@
 
 **A native iOS photo library for your own server: it looks, feels and moves like a first-class iOS app, with your pictures on hardware you own.**
 
-![Version](https://img.shields.io/badge/version-0.8.6-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-0.8.8-blue?style=for-the-badge)
 ![Status](https://img.shields.io/badge/status-beta-orange?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/iOS-18%2B%20·%20iOS%2026%20Liquid%20Glass-black?style=for-the-badge)
 ![Swift](https://img.shields.io/badge/Swift-6%20strict%20concurrency-F05138?style=for-the-badge&logo=swift&logoColor=white)
-![Server](https://img.shields.io/badge/server-Immich%203.3%20%7C%203.4-4250AF?style=for-the-badge)
+![Server](https://img.shields.io/badge/server-Immich%203.4.2%20(latest)%20%7C%203.3-4250AF?style=for-the-badge)
 ![License](https://img.shields.io/badge/license-GPL--3.0-green?style=for-the-badge)
 
 </div>
@@ -21,6 +21,9 @@
 
 Photos is a personal iPhone app that puts a self-hosted photo server behind a
 native **iOS 26** interface: a fluid grid, viewer, gestures, menus and Liquid Glass. The phone's own library and the server's library appear as **one timeline**.
+
+**Server versions:** tested with **Immich 3.4.2, the latest release**, and with 3.3.5. The app works with any 3.x server from 3.3.5 on.
+
 Backups use the **same checksums as the official Immich app**, so the two can run side by side
 without uploading anything twice.
 
@@ -80,11 +83,12 @@ Photos and personal details are blurred.
 - iPhone photos are edited the iOS way (the original is kept, Revert to Original works); the backup uploads the new version and stacks it with the original in Cloud.
 
 **Collections and Search**
-- Memories, Pinned, Albums, Shared Albums, Media Types, Utilities: Hidden and Recently Deleted (Face ID), Captured by Me, Archive.
+- Memories, Pinned, Albums, Shared Albums, Media Types, Utilities: Hidden and Recently Deleted (Face ID), Captured by Me, Archive, Folders.
+- Folders: browse the folders the server keeps originals in. A folder with subfolders shows four of their covers; a folder of photos shows one.
 - Map of geotagged photos.
 - Reorder and collapse sections; three layouts.
 - Recently Deleted: days left on each item, select to recover or delete for good.
-- Albums: select, share, remove from an album (shared albums too).
+- Albums: Personal and Shared, sorted by most recent or name; select, share, remove from an album (shared albums too). Add to Album shows album covers and has its own search.
 - Partner Sharing: see a partner's whole library, or share yours (shared albums are the way to share only some photos).
 - People from the server's face recognition; name them, or link a contact.
 - Search by place, month, year, season, media type, caption and camera (offline), plus by meaning with the server's smart search. Recents remembered.
@@ -140,7 +144,7 @@ Photos and personal details are blurred.
 
 ## Recommended server setup
 
-- **[Immich](https://immich.app) v3.3.5 or later 3.x** in Docker (tested with 3.3.5 and 3.4.2). A **Raspberry Pi 4 with 2 GB** works. The app keeps to 4 thumbnail requests and 2 uploads at a time.
+- **[Immich](https://immich.app) v3.3.5 or later 3.x** in Docker (tested with 3.4.2, the latest release, and 3.3.5). A **Raspberry Pi 4 with 2 GB** works. The app keeps to 4 thumbnail requests and 2 uploads at a time.
 - **Storage:** an SSD over USB 3. Keep the Pi on Ethernet.
 - **One address everywhere:** put the server behind a reverse proxy with HTTPS on a name of its own (e.g. `photos.example.com`) and enter that name in the app. The app uses a single server address, at home and away.
 - **Single sign-on:** turn on OAuth in Immich and point it at your identity provider (Authentik, Keycloak, …). In the provider, allow the redirect `app.immich:///oauth-callback`, or turn on Immich's *mobile redirect URI override*.
@@ -199,7 +203,8 @@ A free developer account (Personal Team) works. Free profiles last 7 days, so ru
 - **Select:** tap **Select**, then tap or drag across photos. Share, delete or add to an album from the bottom bar.
 - **Delete:** removes the photo from this iPhone and from Cloud (iOS asks first). Recover it from Collections › **Recently Deleted**.
 - **Hide:** ··· › Hide. Find it in Collections › Utilities › **Hidden** with Face ID (the first time, set a 6-digit PIN). Select there to share, delete or unhide.
-- **Search:** places, dates, people, or what's in the photo ("dog on a beach").
+- **Search:** places, dates, people, album names, or what's in the photo ("dog on a beach").
+- **Folders:** Collections › Utilities › **Folders** browses the folders on the server.
 - **People:** Collections › People. Tap a person to rename or link them to a contact.
 
 **Settings** (account picture › Cloud Server Settings)
@@ -251,7 +256,7 @@ How the app protects your account and photos, how to report a problem, and the a
 
 - **[Immich](https://github.com/immich-app/immich)**: the self-hosted server this app talks to. Its OpenAPI spec is included in `api/` under Immich's licence (AGPL-3.0). The official app was studied for behaviour only; no Immich code is used.
 - **[Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2)** (Small, in [Core ML form](https://huggingface.co/apple/coreml-depth-anything-v2-small)): the depth model behind Spatial Scene, Apache-2.0. See [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md).
-- This app is independent, uses its own icon, and is not affiliated with any platform vendor.
+- This app is independent and is not affiliated with any platform vendor. Its icon is Immich's.
 - Built by one developer, with Claude (Anthropic) as a pair programmer.
 - Contributions: [@brandonegg](https://github.com/brandonegg) (the system tab bar, with Search as its own tab), and single sign-on from [@ethankember](https://github.com/ethankember)'s fork.
 

@@ -62,7 +62,7 @@ targets:
         PRODUCT_NAME: Photos
         # The app's Swift module must not be called "Photos": it would hide the system Photos framework (PhotoKit).
         PRODUCT_MODULE_NAME: PhotosApp
-        MARKETING_VERSION: "0.8.6"
+        MARKETING_VERSION: "0.8.8"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: NO
         # App/AppIcon.icon.

@@ -206,6 +206,7 @@ final class PhotoGridViewController: UIViewController {
     /// `-ShareScreenSelfTest`: opens the share screen on the newest photo and video.
     private var didRunShareSelfTest = false
     fileprivate static var didRunSpatialSelfTest = false
+    fileprivate static var didRunVideoFetchSelfTest = false
     private func runShareSelfTestIfNeeded() {
         guard ScreenCapture.isEnabled, !didRunShareSelfTest, !items.isEmpty, view.window != nil else { return }
         didRunShareSelfTest = true
@@ -264,6 +265,7 @@ final class PhotoGridViewController: UIViewController {
         super.viewDidLayoutSubviews()
         runShareSelfTestIfNeeded()
         runSpatialSelfTestIfNeeded()
+        runVideoFetchSelfTestIfNeeded()
         if !didInitialScroll, !items.isEmpty, collectionView.bounds.height > 0, collectionView.bounds.width > 0 {
             // Items given before the view existed (the cached Library at launch): the grid
             // must lay itself out first, or its height is still 0 and "the bottom" is the top.
@@ -746,6 +748,31 @@ extension PhotoGridViewController: UICollectionViewDataSource, UICollectionViewD
         presenter.present(viewer, animated: true)
         if SpatialSelfTest.isEnabled, let viewer = viewer as? ViewerViewController {
             Task { await SpatialSelfTest.run(viewer: viewer) }
+        }
+    }
+
+    /// `-VideoFetchSelfTest`: opens an older Cloud-only video (10–60 s) in the viewer.
+    private func runVideoFetchSelfTestIfNeeded() {
+        guard VideoFetchLog.isEnabled, !Self.didRunVideoFetchSelfTest, !items.isEmpty, view.window != nil else { return }
+        Self.didRunVideoFetchSelfTest = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.presentedViewController == nil else { return }
+            let older = self.items.prefix(max(self.items.count - 200, 0))
+            // The big-video run takes the next one (the first may already be cached).
+            let range = ProcessInfo.processInfo.arguments.contains("-LargeVideo") ? 60_000...600_000 : 10_000...60_000
+            let candidates = older.indices.filter { older[$0].isVideo && older[$0].isRemote && older[$0].localID == nil && range.contains(older[$0].durationMs ?? 0) }
+            let args = ProcessInfo.processInfo.arguments
+            let wanted = args.firstIndex(of: "-VideoID").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+            guard let index = wanted.flatMap({ id in self.items.lastIndex { $0.id == id } }) ?? candidates.dropLast(VideoFetchLog.forcesStreamHold ? 1 : 0).last else {
+                return VideoFetchLog.say("no Cloud-only video of 10–60 s found")
+            }
+            let path = IndexPath(item: index, section: 0)
+            self.collectionView.scrollToItem(at: path, at: .centeredVertically, animated: false)
+            self.collectionView.layoutIfNeeded()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                VideoFetchLog.say("opening a \((self.items[index].durationMs ?? 0) / 1000) s video")
+                self.collectionView(self.collectionView, didSelectItemAt: path)
+            }
         }
     }
 

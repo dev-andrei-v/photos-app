@@ -39,6 +39,20 @@ enum LivePhotoSettings {
     }
 }
 
+/// `-VideoFetchSelfTest` lines on the console (and `-ForceStreamHold` to try the big-video path).
+@MainActor
+enum VideoFetchLog {
+    static let isEnabled = ProcessInfo.processInfo.arguments.contains("-VideoFetchSelfTest")
+    static let forcesStreamHold = isEnabled && ProcessInfo.processInfo.arguments.contains("-ForceStreamHold")
+    static var sawPlaying = false
+    private static let start = Date.now
+
+    static func say(_ text: String) {
+        guard isEnabled else { return }
+        FileHandle.standardError.write(Data(String(format: "VIDEOTEST %6.1f %@\n", Date.now.timeIntervalSince(start), text).utf8))
+    }
+}
+
 /// One full-screen page: a zoomable photo that loads in stages — the grid's tile
 /// image at once, then the server preview, then the original (sharp and HDR).
 final class ViewerPageCell: UICollectionViewCell {
@@ -47,6 +61,15 @@ final class ViewerPageCell: UICollectionViewCell {
     let zoomView = ZoomingImageView()
     private let playGlyph = UIImageView(image: UIImage(systemName: "play.circle.fill"))
     private let originalSpinner = UIActivityIndicatorView(style: .medium)
+    /// Over a Cloud video while it's fetched (or buffered) before playing, as the system viewer
+    /// does for iCloud videos: a slow server then can't make playback stutter.
+    private let videoSpinner = UIActivityIndicatorView(style: .large)
+    /// Under the spinner while a big video downloads ("42 %").
+    private let videoProgressLabel = UILabel()
+    private var videoFetch: Task<Void, Never>?
+    private var isFetchingVideo = false
+    /// The original's size on the server, from the synced metadata.
+    private var fileBytes: Int?
 
     private(set) var item: TimelineItem?
     private var fileName = ""
@@ -108,6 +131,22 @@ final class ViewerPageCell: UICollectionViewCell {
         originalSpinner.hidesWhenStopped = true
         contentView.addSubview(originalSpinner)
 
+        videoSpinner.color = .white
+        videoSpinner.hidesWhenStopped = true
+        videoSpinner.layer.shadowOpacity = 0.35
+        videoSpinner.layer.shadowRadius = 6
+        videoSpinner.layer.shadowOffset = .zero
+        videoSpinner.accessibilityLabel = String(localized: "Loading video")
+        contentView.addSubview(videoSpinner)
+        videoProgressLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        videoProgressLabel.textColor = .white
+        videoProgressLabel.textAlignment = .center
+        videoProgressLabel.layer.shadowOpacity = 0.4
+        videoProgressLabel.layer.shadowRadius = 4
+        videoProgressLabel.layer.shadowOffset = .zero
+        videoProgressLabel.isHidden = true
+        contentView.addSubview(videoProgressLabel)
+
         zoomView.onNeedsSharperImage = { [weak self] in self?.loadOriginal() }
         subjectLift.attach(to: zoomView.imageView)
         zoomView.imageView.isAccessibilityElement = true
@@ -123,6 +162,8 @@ final class ViewerPageCell: UICollectionViewCell {
         if zoomView.frame != frame { zoomView.frame = frame }
         playGlyph.sizeToFit()
         playGlyph.center = CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
+        videoSpinner.center = playGlyph.center
+        videoProgressLabel.frame = CGRect(x: 0, y: videoSpinner.frame.maxY + 8, width: contentView.bounds.width, height: 18)
         let insets = contentView.safeAreaInsets
         originalSpinner.center = CGPoint(x: contentView.bounds.maxX - 28, y: insets.top + 64)
     }
@@ -155,6 +196,7 @@ final class ViewerPageCell: UICollectionViewCell {
         self.item = item
         self.media = media
         fileName = details?.asset.originalFileName ?? "\(item.id).jpg"
+        fileBytes = details?.exif?.fileSizeInByte
         let pixelWidth = CGFloat(details?.exif?.exifImageWidth ?? details?.asset.width ?? 0)
         zoomView.prepare(aspectRatio: item.aspectRatio, fullPixelWidth: pixelWidth)
         zoomView.imageView.preferredImageDynamicRange = .standard
@@ -539,29 +581,132 @@ final class ViewerPageCell: UICollectionViewCell {
             } else if let file = media.originals.cachedFile(assetID: item.id) {
                 // Kept offline or downloaded before: no streaming needed.
                 playback.loadFile(file)
-            } else if let stream = media.videoStream(item.id) {
-                playback.loadStream(url: stream.url, headers: stream.headers)
-                // On AirPlay the TV fetches the video itself, without the app's sign-in.
-                let id = item.id
-                playback.onExternalPlaybackChange = { [weak playback] active in
-                    guard active, let playback else { return }
-                    Task { @MainActor in
-                        do {
-                            let url = try await media.airPlayURL(id)
-                            playback.switchSource(to: url)
-                            Log.media.info("AirPlay: switched \(id, privacy: .public) to a URL the receiver can open")
-                        } catch {
-                            Log.media.error("AirPlay source failed: \(error.localizedDescription, privacy: .public)")
-                        }
-                    }
-                }
+            } else if media.videoStream(item.id) != nil {
+                loadCloudVideo(playback, item: item, media: media)
             }
         }
         if autoPlay { video?.play() }
         videoChanged()
     }
 
+    /// Videos up to this size are fetched whole before they play; bigger ones play while they
+    /// download, starting once the rest should arrive in time.
+    static let wholeVideoLimit = 50_000_000
+
+    /// A video that's only in Cloud. Streaming straight into playback stutters whenever the
+    /// server can't keep up (a Raspberry Pi with a high-bitrate original), so the spinner shows
+    /// and the original is fetched first. It then plays from the phone, seeks instantly, and
+    /// opens at once next time (the originals cache keeps it).
+    private func loadCloudVideo(_ playback: VideoPlayback, item: TimelineItem, media: ViewerMedia) {
+        // First make room on the phone (older cached originals go). Without room, stream and
+        // keep no copy, so a nearly full phone is never filled up.
+        isFetchingVideo = true
+        let bytes = fileBytes ?? 0
+        videoFetch = Task { [weak self, weak playback] in
+            let room = await media.originals.makeRoom(for: bytes)
+            guard !Task.isCancelled, let self, let playback, self.video === playback else { return }
+            self.isFetchingVideo = false
+            if room {
+                self.beginCloudVideo(playback, item: item, media: media)
+            } else {
+                VideoFetchLog.say("not enough free space: streaming without keeping a copy")
+                self.streamCloudVideo(playback, id: item.id, media: media, holdUntil: 0.5)
+            }
+            self.videoChanged()
+        }
+    }
+
+    private func beginCloudVideo(_ playback: VideoPlayback, item: TimelineItem, media: ViewerMedia) {
+        let id = item.id
+        if VideoFetchLog.forcesStreamHold {
+            streamCloudVideo(playback, id: id, media: media, holdUntil: 0.5)
+            return
+        }
+        if fileBytes.map({ $0 > Self.wholeVideoLimit }) ?? true {
+            VideoFetchLog.say("downloading \((fileBytes ?? 0) / 1_000_000) MB while it plays")
+            loadProgressively(playback, item: item, media: media)
+            return
+        }
+        isFetchingVideo = true
+        let name = fileName
+        let started = Date.now
+        VideoFetchLog.say("fetching \((fileBytes ?? 0) / 1_000_000) MB before playing")
+        videoFetch = Task { [weak self, weak playback] in
+            do {
+                let url = try await media.originals.file(assetID: id, fileName: name)
+                guard !Task.isCancelled, let self, let playback, self.video === playback else { return }
+                VideoFetchLog.say(String(format: "fetched in %.1f s", Date.now.timeIntervalSince(started)))
+                self.isFetchingVideo = false
+                playback.loadFile(url)
+                self.videoChanged()
+            } catch is CancellationError {
+                return
+            } catch {
+                // The original couldn't be fetched (e.g. a timeout): stream as before.
+                guard !Task.isCancelled, let self, let playback, self.video === playback else { return }
+                Log.media.error("Video fetch failed, streaming instead: \(error.localizedDescription, privacy: .public)")
+                self.isFetchingVideo = false
+                self.streamCloudVideo(playback, id: id, media: media, holdUntil: 0.5)
+                self.videoChanged()
+            }
+        }
+    }
+
+    private func loadProgressively(_ playback: VideoPlayback, item: TimelineItem, media: ViewerMedia) {
+        guard let stream = media.videoStream(item.id) else { return }
+        let id = item.id
+        let name = fileName
+        let loader = ProgressiveVideoLoader(source: stream.url, headers: stream.headers)
+        playback.loadProgressive(loader, expectedDuration: Double(item.durationMs ?? 0) / 1000) { [weak self, weak playback] event in
+            switch event {
+            case .finished(let file):
+                // Complete: keep it with the other originals, so the next viewing is instant.
+                Task { [weak playback] in
+                    if let kept = try? await media.originals.adopt(assetID: id, fileName: name, file: file) {
+                        playback?.adoptLocalCopy(kept)
+                    }
+                }
+                VideoFetchLog.say("download complete, kept for next time")
+            case .failed:
+                guard let self, let playback, self.video === playback else { return }
+                Log.media.error("Video download failed, streaming instead")
+                self.streamCloudVideo(playback, id: id, media: media, holdUntil: 0.5)
+                self.videoChanged()
+            }
+        }
+        // On AirPlay the TV fetches the video itself, without the app's sign-in.
+        playback.onExternalPlaybackChange = { [weak playback] active in
+            guard active, let playback else { return }
+            Task { @MainActor in
+                if let url = try? await media.airPlayURL(id) { playback.switchSource(to: url) }
+            }
+        }
+    }
+
+    private func streamCloudVideo(_ playback: VideoPlayback, id: String, media: ViewerMedia, holdUntil fraction: Double) {
+        guard let stream = media.videoStream(id) else { return }
+        playback.loadStream(url: stream.url, headers: stream.headers, holdUntilBuffered: fraction)
+        // On AirPlay the TV fetches the video itself, without the app's sign-in.
+        playback.onExternalPlaybackChange = { [weak playback] active in
+            guard active, let playback else { return }
+            Task { @MainActor in
+                do {
+                    let url = try await media.airPlayURL(id)
+                    playback.switchSource(to: url)
+                    Log.media.info("AirPlay: switched \(id, privacy: .public) to a URL the receiver can open")
+                } catch {
+                    Log.media.error("AirPlay source failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
+    }
+
     func stopVideo() {
+        videoFetch?.cancel()
+        videoFetch = nil
+        isFetchingVideo = false
+        videoSpinner.stopAnimating()
+        videoProgressLabel.isHidden = true
         if video?.isExternal == true { media?.releaseAirPlay() }
         video?.tearDown()
         video = nil
@@ -572,6 +717,18 @@ final class ViewerPageCell: UICollectionViewCell {
     }
 
     private func videoChanged() {
+        let loading = video != nil && (isFetchingVideo || video?.isHolding == true || video?.isWaitingForData == true)
+        let fraction = loading ? video?.downloadFraction : nil
+        videoProgressLabel.isHidden = fraction == nil || (fraction ?? 0) >= 1
+        if let fraction { videoProgressLabel.text = "\(Int((fraction * 100).rounded(.down))) %" }
+        if loading != videoSpinner.isAnimating {
+            if loading { videoSpinner.startAnimating() } else { videoSpinner.stopAnimating() }
+            VideoFetchLog.say(loading ? "spinner on" : "spinner off")
+        }
+        if VideoFetchLog.isEnabled, video?.isPlaying == true, !VideoFetchLog.sawPlaying {
+            VideoFetchLog.sawPlaying = true
+            VideoFetchLog.say("playing")
+        }
         let playing = video?.isPlaying ?? false
         // The play button only shows while stopped (hidden during playback).
         if playGlyph.alpha != (playing ? 0 : 1) {
